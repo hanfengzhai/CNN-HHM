@@ -12,7 +12,7 @@ Three training targets share one convolutional backbone:
 | `--homogenization` | Model 2: isotropic $(K,G)$ |
 | `--hs_bound` | Model 3: Hashin–Shtrikman normalized factors |
 
-The manuscript recommends Model 3 as the default for speed and HS consistency. A fourth option, `--benchmark_model` (with `--hs_bound`), reproduces Benchmark 1 from prior work.
+The manuscript recommends Model 3 as the default for its speed and HS normalization. A fourth option, `--benchmark_model` (with `--hs_bound`), reproduces Benchmark 1 from prior work.
 
 ## Setup
 
@@ -71,9 +71,11 @@ python3 train_cnn.py \
   --dat_file /path/to/stiffness.dat \
   --scan_shape 75 75 75 \
   --epochs 100 --batch_size 8 --lr 1e-3 \
-  --train_ratio 0.8 --early_stop \
+  --train_ratio 0.8 --early_stop --stop_option test \
   --rock_type B1 --hs_bound
 ```
+
+`--stop_option test` makes early stopping monitor the test loss, as in the manuscript and in `train_cnn.sh`. The default is `train`.
 
 Rocks: `B1`, `B2`, `CG`, `FB1`, `FB2`. Run all three targets with `bash train_cnn.sh`.
 
