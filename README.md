@@ -2,6 +2,8 @@
 
 Source release for the CNN-HHM workflow: a lightweight 3D convolutional neural network surrogate inside hierarchical homogenization (HHM) for predicting effective elastic moduli of large digital rocks.
 
+![CNN-HHM hierarchical homogenization workflow](docs/cnn_hhm_overview.png)
+
 ## Overview
 
 Each segmented binary 900×900×900 digital rock (sandstones `B1`, `B2`, `CG`, `FB1`, `FB2`) is partitioned into non-overlapping 75³ subcubes. A shared 3D CNN predicts local subcube elasticity, and a coarse-scale FFT elasticity solver upscales the assembled subcubes to 300³ and 600³ rock volumes.
