@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cnnhhm"
+version = "1.0.0"
+description = "3D CNN surrogate models embedded in hierarchical homogenization for elastic moduli of digital rocks"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "torch>=2.1",
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "matplotlib>=3.7",
+    "tqdm>=4.65",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+]
+render3d = [
+    "scikit-image>=0.21",
+]
+
+[tool.setuptools.packages.find]
+include = ["cnnhhm*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

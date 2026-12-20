@@ -1,120 +1,142 @@
 # CNN-HHM
 
-Anonymous source release for the CNN–HHM workflow: a 3D CNN surrogate inside hierarchical homogenization (HHM) for fast elastic moduli of large digital rocks.
+Source release for the CNN-HHM workflow: a lightweight 3D convolutional neural network surrogate inside hierarchical homogenization (HHM) for predicting effective elastic moduli of large digital rocks.
 
-A large segmented scan is split into $75^3$ subcubes. The CNN predicts each subcube's elasticity. HHM then upscales those predictions to the full rock.
+## Overview
 
-Three training targets share one convolutional backbone:
+Each segmented binary 900×900×900 digital rock (sandstones `B1`, `B2`, `CG`, `FB1`, `FB2`) is partitioned into non-overlapping 75³ subcubes. A shared 3D CNN predicts local subcube elasticity, and a coarse-scale FFT elasticity solver upscales the assembled subcubes to 300³ and 600³ rock volumes.
 
-| Flag | Target |
-| --- | --- |
-| (default) | Model 1: full $6\times 6$ stiffness |
-| `--homogenization` | Model 2: isotropic $(K,G)$ |
-| `--hs_bound` | Model 3: Hashin–Shtrikman normalized factors |
+All three models share one convolutional feature extractor (3 Conv3D+ReLU+MaxPool3D blocks, 117,888 conv parameters) followed by a 256-unit fully connected layer (`93,312 → 256`) and a target-specific linear head:
 
-The manuscript recommends Model 3 as the default for its speed and HS normalization. A fourth option, `--benchmark_model` (with `--hs_bound`), reproduces Benchmark 1 from prior work.
+| CLI Flag | Model | Output Target | Active Parameters |
+| --- | --- | --- | ---: |
+| (default) | Model 1 | Full 6×6 stiffness tensor C (36 entries, 21 independent) | 24,015,268 |
+| `--homogenization` | Model 2 | Hill-averaged bulk and shear moduli (K, G) in GPa | 24,006,530 |
+| `--hs_bound` | Model 3 | Hashin-Shtrikman normalized factors (f<sub>K</sub>, f<sub>G</sub>) mapped to (K, G) | 24,006,530 |
+| `--hs_bound --benchmark_model` | Benchmark 1 | Prior BatchNorm/PReLU/Dropout HS-bound baseline | 990,260 |
+
+Model 3 is recommended by default for its fast convergence and physics-informed Hashin-Shtrikman normalization. Model 2 is a direct (K, G) alternative with strong accuracy, and Model 1 is preferred when subcube anisotropy must be retained.
+
+## Physical Constants and Solver Scope
+
+Phase elastic properties match Table 1 of the manuscript:
+
+| Phase | Young's modulus E [GPa] | Poisson's ratio ν [-] |
+| --- | ---: | ---: |
+| Mineral (quartz) | 95.29 | 0.059 |
+| Pore (air) | 2.90×10⁻⁴ | 0.45 |
+
+Subcube DNS stiffness labels were precomputed with GeoDict (no padding) and ship as `stiffness.dat` inside `anonymous_assets/`. Coarse-scale HHM upscaling is implemented in pure NumPy and SciPy (`cnnhhm/homogenize.py`, exposed via `fft_homogenization.py`).
 
 ## Setup
 
-Python 3.10+, [PyTorch](https://pytorch.org/), NumPy, SciPy, matplotlib, tqdm. For the FFT coarse solve, also `atomman` (see `environment.yml`).
+Python 3.9+ with PyTorch, NumPy, SciPy, Matplotlib, and tqdm:
 
 ```bash
 git clone <this-repository-url>
 cd CNN-HHM
-conda env create -f environment.yml
-conda activate fft_solver
-pip install torch
+pip install -e ".[dev]"
 ```
 
-### Training data and model weights
-
-Trained weights, paper figures, and $75^3$ scans ship in `anonymous_assets/` (zip archives; the models archive is split into `.partXX` files under 95 MB). Unpack after cloning:
+Or create the conda environment:
 
 ```bash
-# pretrained checkpoints → model/*.pt
+conda env create -f environment.yml
+conda activate cnnhhm
+```
+
+## Unpack Shipped Assets
+
+Pretrained checkpoints, manuscript figure caches, and 75³ training subcubes with DNS stiffness labels ship inside `anonymous_assets/` (split archives under 95 MB each):
+
+```bash
+# Inspect registered archives
+python download_data.py --list
+
+# Unpack pretrained checkpoints into model/*.pt
 python download_data.py --assets models
 
-# optional: paper PNG trees (figures/, fig_*)
-python download_data.py --assets figures
-
-# optional: one rock of size-75 training scans (+ stiffness.dat)
+# Unpack 75^3 subcubes and stiffness.dat for B1 (or omit --rocks for all 5 rocks)
 python download_data.py --assets size75 --rocks B1
 
-# optional: OT size-100 rocks used by some super-resolution demos
-python download_data.py --assets ot
+# Unpack figure caches
+python download_data.py --assets figures
 ```
 
-| Archive | Contents |
-| --- | --- |
-| `CNN-HHM_models` | `model/cnn3d_rock_*.pt` (Models 1–3 + Benchmark 1, all rocks) |
-| `CNN-HHM_figures` | `figures/`, `fig_{B1,B2,CG,FB1,FB2}/` |
-| `CNN-HHM_size75_<ROCK>` | `size75/<ROCK>/images` + `stiffness.dat` |
-| `CNN-HHM_rock_data_OT` | `rock_data/{HR,LR}_dry_OT` |
+## Train and Evaluate
 
-After unpacking `size75`, train with:
+Training defaults match the manuscript protocol: 75³ subcubes, Adam (`lr=1e-3`), MSE loss, batch size 8, up to 100 epochs, 80%/20% train/test split, and early stopping when the 10-epoch moving average of the test loss increases.
 
 ```bash
-python3 train_cnn.py \
-  --scan_dir size75/B1/images \
-  --dat_file size75/B1/stiffness.dat \
-  --scan_shape 75 75 75 \
-  --rock_type B1 --hs_bound --model_dir model
+# Train Model 3 (recommended) on B1
+python train_cnn.py --rock_type B1 --hs_bound
+
+# Train Model 2 (direct K, G) or Model 1 (full 6x6 stiffness)
+python train_cnn.py --rock_type B1 --homogenization
+python train_cnn.py --rock_type B1
+
+# Evaluate a pretrained checkpoint without retraining
+python train_cnn.py --rock_type B1 --hs_bound --no_train
 ```
 
-## Train
-
-Point `--scan_dir` at a folder of `Rock_75_*.raw` subcubes and `--dat_file` at the matching DNS stiffness table.
+Large-volume CNN-HHM evaluation on 300³ or 600³ crops (Model 1 uses anisotropic coarse HHM automatically, while Models 2, 3, and Benchmark 1 use isotropic coarse HHM):
 
 ```bash
-python3 train_cnn.py \
-  --scan_dir /path/to/images \
-  --dat_file /path/to/stiffness.dat \
-  --scan_shape 75 75 75 \
-  --epochs 100 --batch_size 8 --lr 1e-3 \
-  --train_ratio 0.8 --early_stop --stop_option test \
-  --rock_type B1 --hs_bound
+python eval_cnn_hhm_moduli.py --rock_type B1 --largecube_size 300 --hs_bound
+python eval_cnn_hhm_moduli.py --rock_type B1 --largecube_size 600 --hs_bound
 ```
 
-`--stop_option test` makes early stopping monitor the test loss, as in the manuscript and in `train_cnn.sh`. The default is `train`.
-
-Rocks: `B1`, `B2`, `CG`, `FB1`, `FB2`. Run all three targets with `bash train_cnn.sh`.
-
-## Reproduce one manuscript figure
-
-The B1 training and test loss summary is rebuilt from the loss arrays already in `fig_B1/`:
+Standalone coarse-scale FFT homogenization of any voxel stiffness table:
 
 ```bash
-python3 plot_loss_transfer_learn.py \
-  --loss_cache_dir fig_B1 \
-  --summary_out figures/loss_summary_B1.png
+python fft_homogenization.py --input data/stiffness_B1_900_75.dat --mat_type anisotropic
 ```
 
-The command writes `figures/loss_summary_B1.png`.
-
-## Evaluate CNN-HHM
+Wall-clock timing breakdown (`t_tot = t_CNN + t_prep + t_HHM`, Table 3):
 
 ```bash
-python3 eval_cnn_hhm_moduli.py --largecube_size 300 --hs_bound --rock_type B1
+python scripts/benchmark_runtime.py --rock_type B1 --largecube_size 300
 ```
 
-`--largecube_size` is `300` or `600` (crops from the $900^3$ parent). `eval_cnn_hhm.sh` loops over rocks, sizes, and targets.
+## Reproduce Manuscript Figures and Tables
 
-Coarse-scale FFT homogenization of a tabulated stiffness field:
+All manuscript figures and cross-rock summary tables are rebuilt from saved arrays with no hardcoded metric tables:
 
 ```bash
-python3 fft_homogenization.py -r B1 -m OT -S 800 -s 100 -p 0
+# Figure B.1: B1 training and test loss curves (from fig_B1/)
+python -m cnnhhm.plotting --figure loss_b1
+
+# Figure 4: B1 subcube parity plots with HS bounds (from figures/)
+python -m cnnhhm.plotting --figure parity_kg
+
+# Figures 6-7: CNN-HHM parity plots for 300^3 and 600^3 crops (from data/)
+python -m cnnhhm.plotting --figure hhm_parity --rock_type B1 --largecube_size 300
+
+# Tables B.2-B.5: live R^2 and RMSE tables across all five rocks
+python -m cnnhhm.plotting --figure tables
+
+# Rebuild all repository-ready figures and print tables
+python -m cnnhhm.plotting --figure all
 ```
 
-## Layout
+## Testing
+
+Run the fast CPU verification suite covering model architecture and parameter counts, exact elasticity equations, FFT homogenization, early stopping, saved array schemas, and double-blind checks:
+
+```bash
+pytest -v
+```
+
+## Repository Structure
 
 | Path | Role |
 | --- | --- |
-| `train_cnn.py` | Train or evaluate the 3D CNN |
-| `eval_cnn_hhm_moduli.py` | CNN + HHM on large crops |
-| `fft_homogenization.py` | Coarse FFT elasticity solve |
-| `download_data.py` | Assemble split archives and unpack `anonymous_assets/` |
-| `anonymous_assets/` | Zipped models, figures, and size-75 training data |
-| `util_*.py` | Data, CNN, FFT, plotting |
-| `data/`, `data_hhm/` | Stiffness and moduli tables |
-| `model/` | Checkpoints (after `download_data.py`) |
-| `size75/` | Training scans (after `download_data.py`) |
+| `cnnhhm/` | Modular Python package (config, elasticity, models, data, homogenize, trainer, evaluation, plotting, assets) |
+| `download_data.py` | Unpack split archives from `anonymous_assets/` |
+| `train_cnn.py` | Train or evaluate 3D CNN models on 75³ subcubes |
+| `eval_cnn_hhm_moduli.py` | Run CNN-HHM upscaling on 300³ and 600³ crops |
+| `fft_homogenization.py` | Standalone coarse-scale FFT elasticity homogenizer |
+| `scripts/benchmark_runtime.py` | Measure CNN, preparation, and HHM wall-clock runtimes |
+| `tests/` | Automated CPU verification suite (`pytest`) |
+| `anonymous_assets/` | Shipped pretrained weights, figure caches, and 75³ training datasets |
+| `data/`, `data_hhm/`, `fig_*/`, `figures/`, `ref_data/` | Archived evaluation arrays, loss curves, and reference files |
